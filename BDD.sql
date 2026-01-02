@@ -72,3 +72,16 @@ CREATE TABLE test_steps_log (
     screenshot_path TEXT,
     FOREIGN KEY (run_id) REFERENCES test_runs(id)
 );
+
+CREATE TABLE IF NOT EXISTS selector_success_rate (
+    variant_id INTEGER PRIMARY KEY,
+    success_count INTEGER DEFAULT 0,
+    failure_count INTEGER DEFAULT 0,
+    last_used DATETIME,
+    FOREIGN KEY (variant_id) REFERENCES selector_variants(id)
+);
+
+-- Mettre à jour test_steps_log
+ALTER TABLE test_steps_log ADD COLUMN log_level TEXT DEFAULT 'INFO';
+ALTER TABLE test_steps_log ADD COLUMN error_message TEXT;
+ALTER TABLE test_steps_log ADD COLUMN timestamp DATETIME DEFAULT CURRENT_TIMESTAMP;

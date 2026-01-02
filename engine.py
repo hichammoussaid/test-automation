@@ -3,6 +3,14 @@ import asyncio
 import time
 from playwright.async_api import async_playwright
 
+
+# Utiliser des timeouts différents selon l'action
+TIMEOUTS = {
+    'navigation': 10000,
+    'interaction': 5000,
+    'verification': 2000
+}
+
 class GraphTestEngine:
     def __init__(self, db_path):
         self.db_path = db_path
@@ -10,21 +18,24 @@ class GraphTestEngine:
     def _get_db(self):
         return sqlite3.connect(self.db_path)
 
-    async def get_smart_locator(self, page, selector_id, conn):
-        cursor = conn.cursor()
+    # Séparer les sélecteurs par type dès le début
+    def _parse_selector(self, variant: str) -> str:
+        """Normalise les variantes de sélecteurs"""
+        v = variant.strip()
+        if v.startswith("/") or v.startswith("(/"):
+            return f"xpath={v}"
+        elif "=" in v and any(v.startswith(p) for p in ["css=", "text=", "id="]):
+            return v
+        else:
+            return f"css={v}"  # Défaut CSS plus robuste que text
+        
     async def get_smart_locator(self, page, selector_id, conn):
         cursor = conn.cursor()
         cursor.execute("SELECT xpath_value FROM selector_variants WHERE selector_id = ?", (selector_id,))
         raw_variants = [row[0].strip() for row in cursor.fetchall()]
         # On teste chaque variante l'une après l'autre (Séquentiel)
         for v in raw_variants:
-            # 1. Formater le sélecteur
-            if v.startswith("/") or v.startswith("(/"):
-                current_selector = f"xpath={v}"
-            elif "=" in v:
-                current_selector = v
-            else:
-                current_selector = f"text={v}" # Ou css={v} selon ta préférence
+            current_selector = self._parse_selector(v)
             # 2. Tenter de localiser l'élément
             try:
                 print(f"DEBUG: Essai de la variante : {current_selector}")
@@ -79,14 +90,12 @@ class GraphTestEngine:
                     for sel_id, act_type, val in cursor.fetchall():
                         start_time = time.time()
                         locator = await self.get_smart_locator(page, sel_id, conn)
-                        if locator== None:
-                            self._log_step(conn, run_id, node_name, str(e), "FAILED", start_time, shot)
+                        
                         try:
                             if act_type == "click":
                                 await locator.click(timeout=5000)
                             elif act_type == "fill":
                                 await locator.fill(val, timeout=5000)
-                            
                             self._log_step(conn, run_id, node_name, f"{act_type} {sel_id}", "OK", start_time)
                         except Exception as e:
                             shot = f"err_{run_id}_{node_name}.png"
@@ -110,11 +119,19 @@ class GraphTestEngine:
                 conn.close()
                 await browser.close()
 
-    def _log_step(self, conn, run_id, node, info, status, start_t, shot=None):
-        duration = int((time.time() - start_t) * 1000)
-        conn.execute("""INSERT INTO test_steps_log (run_id, node_name, action_info, status, duration_ms, screenshot_path) 
-                        VALUES (?,?,?,?,?,?)""", (run_id, node, info, status, duration, shot))
-        conn.commit()
+def _log_step(self, conn, run_id, node, info, status, start_t, shot=None):
+    duration = int((time.time() - start_t) * 1000)
+    
+    # Ajouter le niveau de log
+    log_level = "ERROR" if status == "FAILED" else "INFO"
+    
+    conn.execute("""
+        INSERT INTO test_steps_log 
+        (run_id, node_name, action_info, status, duration_ms, screenshot_path, log_level, timestamp) 
+        VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+    """, (run_id, node, info, status, duration, shot, log_level))
+    conn.commit()
+    
 
 # --- EXÉCUTION ---
 if __name__ == "__main__":
